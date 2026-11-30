@@ -1,0 +1,20 @@
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;background:#000;color:#eee;font-family:system-ui,sans-serif}
+#stage{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;overflow:auto}
+#stage video,#stage img{max-width:100%;max-height:100%;object-fit:contain}
+#stage iframe{width:100%;max-width:540px;height:100%;border:0;background:#fff}
+.galeria{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;width:100%;height:100%}
+.galeria>*{flex:0 0 100%;scroll-snap-align:center;display:flex;align-items:center;justify-content:center}
+#entrada{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:center;gap:14px;padding:24px;max-width:520px;margin:auto}
+#entrada[hidden],#barra[hidden],#status[hidden]{display:none}
+.logo{font-size:2rem;font-weight:700;text-align:center}
+#link{padding:14px;border-radius:12px;border:1px solid #333;background:#111;color:#fff;font-size:1rem}
+.botoes{display:flex;gap:10px}
+.botoes button{flex:1;padding:14px;border:0;border-radius:12px;font-size:1rem;font-weight:600}
+.botoes button[type=submit]{background:#fff;color:#000}
+.botoes button[type=button]{background:#222;color:#fff}
+.dica{font-size:.85rem;color:#888;text-align:center}
+#barra{position:fixed;top:0;left:0;right:0;display:flex;justify-content:space-between;align-items:center;padding:calc(env(safe-area-inset-top) + 8px) 12px 8px;background:linear-gradient(#000a,#0000);z-index:2}
+#barra button{background:#0008;color:#fff;border:0;border-radius:50%;width:40px;height:40px;font-size:1.1rem}
+#barra a{color:#fff;font-size:.85rem;background:#0008;padding:8px 12px;border-radius:20px;text-decoration:none}
+#status{position:fixed;bottom:24px;left:0;right:0;text-align:center;color:#aaa;padding:0 24px}

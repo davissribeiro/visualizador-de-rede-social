@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="referrer" content="no-referrer">
+<title>Visor</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="stage"></main>
+
+  <form id="entrada" hidden>
+    <p class="logo">Visor</p>
+    <input id="link" type="url" inputmode="url" placeholder="Cole o link do Instagram ou X" autocomplete="off">
+    <div class="botoes">
+      <button type="button" id="colar">Colar</button>
+      <button type="submit">Abrir</button>
+    </div>
+    <p class="dica">No Android, instale o app e use <b>Compartilhar › Visor</b>.</p>
+  </form>
+
+  <div id="barra" hidden>
+    <button id="voltar" aria-label="Novo link">✕</button>
+    <a id="original" target="_blank" rel="noopener">Abrir original</a>
+  </div>
+
+  <p id="status" hidden></p>
+  <script src="app.js"></script>
+</body>
+</html>
