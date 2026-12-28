@@ -16,18 +16,32 @@
 
   <form id="entrada" hidden>
     <p class="logo">Visor</p>
-    <input id="link" type="url" inputmode="url" placeholder="Cole o link do Instagram ou X" autocomplete="off">
+    <input id="link" type="url" inputmode="url" placeholder="Cole o link do X, Instagram, TikTok, YouTube ou Facebook" autocomplete="off">
     <div class="botoes">
       <button type="button" id="colar">Colar</button>
       <button type="submit">Abrir</button>
     </div>
-    <p class="dica">No Android, instale o app e use <b>Compartilhar › Visor</b>.</p>
+    <button type="button" id="abrir-config" class="link-config">⚙ Configurar redes</button>
+    <p class="dica">No Android, use <b>Compartilhar › Visor</b> (funciona sem configurar nada).</p>
   </form>
 
   <div id="barra" hidden>
-    <button id="voltar" aria-label="Novo link">✕</button>
+    <div class="barra-esq">
+      <button id="voltar" aria-label="Novo link">✕</button>
+      <button id="btn-config" aria-label="Configurações">⚙</button>
+    </div>
     <a id="original" target="_blank" rel="noopener">Abrir original</a>
   </div>
+
+  <section id="config" hidden aria-label="Configurações">
+    <div class="config-card">
+      <div class="config-topo">
+        <h2>Configurações</h2>
+        <button type="button" id="fechar-config" aria-label="Fechar">✕</button>
+      </div>
+      <div id="config-corpo"></div>
+    </div>
+  </section>
 
   <p id="status" hidden></p>
   <script src="app.js"></script>
