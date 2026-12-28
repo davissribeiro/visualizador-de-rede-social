@@ -158,20 +158,89 @@ function resolverCurto(url) {
   });
 }
 
+const metaReferrer = document.querySelector('meta[name="referrer"]');
+function setReferrer(policy) {
+  if (metaReferrer) metaReferrer.setAttribute('content', policy);
+}
+
+// Listener global de altura para embeds do Threads (evita fundo branco abaixo do card)
+let threadsIframeAtivo = null;
+window.addEventListener('message', e => {
+  if (!threadsIframeAtivo || !threadsIframeAtivo.isConnected) return;
+  if (e.origin !== 'https://www.threads.com' && e.origin !== 'https://www.threads.net') return;
+  let h = null;
+  if (typeof e.data === 'number' && e.data > 40) {
+    h = e.data;
+  } else if (typeof e.data === 'string') {
+    const n = Number(e.data);
+    if (n > 40) h = n;
+    else {
+      try {
+        const obj = JSON.parse(e.data);
+        const cand = obj?.details?.height || obj?.height;
+        if (typeof cand === 'number' && cand > 40) h = cand;
+      } catch { /* ignora */ }
+    }
+  } else if (e.data && typeof e.data === 'object') {
+    const cand = e.data.details?.height || e.data.height;
+    if (typeof cand === 'number' && cand > 40) h = cand;
+  }
+  if (h) {
+    threadsIframeAtivo.style.height = `${Math.ceil(h)}px`;
+    threadsIframeAtivo.classList.add('pronto');
+  }
+});
+
 function aviso(msg) { status.textContent = msg; status.hidden = !msg; }
 
 function mostrarEntrada() {
+  threadsIframeAtivo = null;
   stage.innerHTML = ''; barra.hidden = true; form.hidden = false; aviso('');
   history.replaceState(null, '', location.pathname);
+}
+
+function candidatosVideo(item) {
+  const lista = [];
+  const formatos = Array.isArray(item.formats) ? item.formats : [];
+  const mp4H264 = formatos
+    .filter(f => f?.url && (f.container === 'mp4' || /\.mp4(\?|$)/i.test(f.url)) && f.codec !== 'hevc' && f.codec !== 'av1')
+    .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
+  mp4H264.forEach(f => lista.push(f.url));
+  const outrosMp4 = formatos
+    .filter(f => f?.url && f.container !== 'm3u8' && !/\.m3u8(\?|$)/i.test(f.url) && !lista.includes(f.url))
+    .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
+  outrosMp4.forEach(f => lista.push(f.url));
+  if (item.url && !/\.m3u8(\?|$)/i.test(item.url) && !lista.includes(item.url)) {
+    lista.unshift(item.url);
+  } else if (item.url && !lista.includes(item.url)) {
+    lista.push(item.url);
+  }
+  return lista;
 }
 
 function midiaEl(item) {
   if (item.type === 'video' || item.type === 'gif') {
     const v = document.createElement('video');
-    v.src = item.url; v.controls = item.type === 'video'; v.playsInline = true;
-    v.autoplay = true; v.loop = item.type === 'gif'; v.muted = item.type === 'gif';
+    const urls = candidatosVideo(item);
+    let idx = 0;
+    v.src = urls[0] || item.url;
+    v.controls = item.type === 'video';
+    v.playsInline = true;
+    v.autoplay = true;
+    v.loop = item.type === 'gif';
+    v.muted = item.type === 'gif';
+    v.preload = 'metadata';
     v.poster = item.thumbnail_url || '';
     v.setAttribute('referrerpolicy', 'no-referrer');
+    if (urls.length > 1) {
+      v.addEventListener('error', () => {
+        idx += 1;
+        if (idx < urls.length) {
+          v.src = urls[idx];
+          v.load();
+        }
+      });
+    }
     return v;
   }
   const i = document.createElement('img');
@@ -266,6 +335,8 @@ function blocoTexto(tweet) {
 // X: API pública do FxTwitter (projeto FxEmbed). Troque API_X se hospedar a sua própria instância.
 const API_X = 'https://api.fxtwitter.com';
 async function abrirX(p) {
+  // video.twimg.com retorna 403 se receber Referer; <video> ignora referrerpolicy próprio, então ajustamos o meta.
+  setReferrer('no-referrer');
   const r = await fetch(`${API_X}/i/status/${p.id}`);
   if (r.status === 401) throw new Error('Post privado.');
   if (r.status === 404) throw new Error('Post não encontrado.');
@@ -302,22 +373,34 @@ async function abrirX(p) {
   stage.replaceChildren(post);
 }
 
-// Threads: embed oficial em modo escuro (texto + mídia + carrossel, sem comentários).
+// Threads: embed oficial em modo escuro com altura ajustada via postMessage (sem fundo branco).
 function abrirThreads(p) {
+  setReferrer('strict-origin-when-cross-origin');
   const wrap = document.createElement('div');
   wrap.className = 'threads-wrap';
   const f = document.createElement('iframe');
   const base = p.original.replace(/\/+$/, '');
   f.src = `${base}/embed?theme=dark`;
+  f.scrolling = 'no';
   f.referrerPolicy = 'strict-origin-when-cross-origin';
   f.allow = 'autoplay; encrypted-media; fullscreen';
   f.allowFullscreen = true;
+  threadsIframeAtivo = f;
+  // Fallback caso o postMessage demore ou não chegue
+  setTimeout(() => {
+    if (f.isConnected && !f.classList.contains('pronto')) {
+      f.style.height = '540px';
+      f.scrolling = 'auto';
+      f.classList.add('pronto');
+    }
+  }, 3000);
   wrap.append(f);
   stage.replaceChildren(wrap);
 }
 
 // Instagram: embed oficial com legenda (/embed/captioned/), sem comentários e sem login.
 function abrirIG(p) {
+  setReferrer('strict-origin-when-cross-origin');
   const wrap = document.createElement('div');
   wrap.className = 'ig-wrap';
   const f = document.createElement('iframe');
@@ -330,6 +413,7 @@ function abrirIG(p) {
 
 // YouTube: player oficial sem cookies + título/canal via oEmbed (sem descrição e sem comentários).
 function abrirYT(p) {
+  setReferrer('strict-origin-when-cross-origin');
   const wrap = document.createElement('div');
   wrap.className = p.shorts ? 'yt-wrap yt-short' : 'yt-wrap';
   const box = document.createElement('div');
@@ -381,6 +465,7 @@ function absTikwm(u) {
 }
 
 async function abrirTT(p) {
+  setReferrer('no-referrer');
   let dados = null;
   try {
     const resp = await fetch(`${TIKWM_ORIGIN}/api/`, {
@@ -440,6 +525,7 @@ async function abrirTT(p) {
 
   // Fallback se TikWM estiver indisponível e tivermos o ID numérico
   if (p.id) {
+    setReferrer('strict-origin-when-cross-origin');
     const wrap = document.createElement('div');
     wrap.className = 'tt-wrap';
     const f = document.createElement('iframe');
@@ -457,6 +543,7 @@ async function abrirTT(p) {
 
 // Facebook: plugin oficial com texto (sem comentários); exige URL canônica www.facebook.com e Referer válido.
 function abrirFB(p) {
+  setReferrer('strict-origin-when-cross-origin');
   const wrap = document.createElement('div');
   wrap.className = 'fb-wrap';
   const endpoint = p.tipo === 'video' ? 'video.php' : 'post.php';
@@ -489,6 +576,7 @@ const RENDERERS = {
 };
 
 async function abrir(url) {
+  threadsIframeAtivo = null;
   let p = identificar(url);
   if (!p) {
     form.hidden = false;

@@ -29,8 +29,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           VER=$(sed -n "s/.*versionName '\([^']*\)'.*/\1/p" android/app/build.gradle)
-          VER="${VER:-0.4}"
+          if [ -z "$VER" ]; then
+            echo "versionName não encontrado em android/app/build.gradle" >&2
+            exit 1
+          fi
           cp android/app/build/outputs/apk/debug/app-debug.apk Visor.apk
-          gh release create "v${VER}-build${{ github.run_number }}" Visor.apk \
-            --title "Visor v${VER} (build ${{ github.run_number }})" \
-            --notes "Baixe o Visor.apk no celular e instale por cima da versão anterior." --latest
+          if gh release view "$VER" >/dev/null 2>&1; then
+            gh release upload "$VER" Visor.apk --clobber
+          else
+            gh release create "$VER" Visor.apk \
+              --title "Visor $VER" \
+              --notes "Baixe o Visor.apk no celular e instale por cima da versão anterior." --latest
+          fi
