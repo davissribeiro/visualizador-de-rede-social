@@ -43,6 +43,21 @@
                 <data android:pathPattern="/.*/status/.*" />
             </intent-filter>
 
+            <!-- Links de post do Threads -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="threads.com" />
+                <data android:host="www.threads.com" />
+                <data android:host="threads.net" />
+                <data android:host="www.threads.net" />
+                <data android:pathPattern="/.*/post/.*" />
+                <data android:pathPrefix="/t/" />
+                <data android:pathPrefix="/share/" />
+            </intent-filter>
+
             <!-- Links de post, Reel e compartilhamento do Instagram -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

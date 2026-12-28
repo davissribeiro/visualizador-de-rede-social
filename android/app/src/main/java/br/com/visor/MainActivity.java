@@ -2,6 +2,8 @@ package br.com.visor;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -46,12 +48,14 @@ public class MainActivity extends Activity {
     static final String SITE = "https://davissribeiro.github.io/visualizador-de-rede-social/";
     static final String PREFS = "visor_prefs";
     static final Pattern URL_RE = Pattern.compile("https://[^\\s<>\"']+");
-    static final String UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+    // UA desktop ao resolver redirects evita redirecionar para m.facebook.com ou telas de app
+    static final String UA_RESOLVE = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
-    static final String[] REDES = {"x", "ig", "tiktok", "fb", "yt"};
+    static final String[] REDES = {"x", "threads", "ig", "tiktok", "fb", "yt"};
     static final Map<String, String[]> HOSTS_POR_REDE = new HashMap<>();
     static {
         HOSTS_POR_REDE.put("x", new String[]{"x.com", "twitter.com"});
+        HOSTS_POR_REDE.put("threads", new String[]{"threads.com", "www.threads.com", "threads.net", "www.threads.net"});
         HOSTS_POR_REDE.put("ig", new String[]{"instagram.com", "www.instagram.com"});
         HOSTS_POR_REDE.put("tiktok", new String[]{"tiktok.com", "www.tiktok.com", "vm.tiktok.com", "vt.tiktok.com"});
         HOSTS_POR_REDE.put("fb", new String[]{"facebook.com", "www.facebook.com", "fb.watch"});
@@ -90,6 +94,11 @@ public class MainActivity extends Activity {
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setMediaPlaybackRequiresUserGesture(false);
+        // Remove "; wv" do User-Agent para players embarcados tratarem como Chrome Mobile normal
+        String ua = s.getUserAgentString();
+        if (ua != null && ua.contains("; wv")) {
+            s.setUserAgentString(ua.replace("; wv", ""));
+        }
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
         web.addJavascriptInterface(new VisorBridge(), "VisorApp");
 
@@ -156,6 +165,7 @@ public class MainActivity extends Activity {
                 || h.equals("fixupx.com") || h.equals("vxtwitter.com") || h.equals("fixvx.com")) {
             return "x";
         }
+        if (h.equals("threads.com") || h.equals("threads.net")) return "threads";
         if (h.equals("instagram.com")) return "ig";
         if (h.equals("tiktok.com") || h.equals("vm.tiktok.com") || h.equals("vt.tiktok.com")) return "tiktok";
         if (h.equals("youtube.com") || h.equals("youtu.be") || h.equals("music.youtube.com")) return "yt";
@@ -167,18 +177,20 @@ public class MainActivity extends Activity {
         if (host == null) return false;
         String h = host.toLowerCase(Locale.ROOT).replaceFirst("^(www|m|mobile|web)\\.", "");
         return h.equals("x.com") || h.equals("twitter.com")
+                || h.equals("threads.com") || h.equals("threads.net")
                 || h.equals("instagram.com")
                 || h.equals("tiktok.com") || h.equals("vm.tiktok.com") || h.equals("vt.tiktok.com")
                 || h.equals("youtube.com") || h.equals("youtu.be")
                 || h.equals("facebook.com") || h.equals("fb.watch") || h.equals("fb.com");
     }
 
+    // TikTok resolve direto no app.js via TikWM; aqui resolvemos apenas /share/ e fb.watch.
     private boolean isLinkCurto(Uri u) {
         String h = normalizarHost(u);
         String p = u.getPath() == null ? "" : u.getPath();
-        if (h.equals("vm.tiktok.com") || h.equals("vt.tiktok.com") || h.equals("fb.watch")) return true;
-        if (h.equals("tiktok.com") && p.startsWith("/t/")) return true;
+        if (h.equals("fb.watch")) return true;
         if (h.equals("instagram.com") && p.startsWith("/share/")) return true;
+        if ((h.equals("threads.com") || h.equals("threads.net")) && p.startsWith("/share/")) return true;
         if ((h.equals("facebook.com") || h.equals("fb.com")) && p.startsWith("/share/")) return true;
         return false;
     }
@@ -247,11 +259,18 @@ public class MainActivity extends Activity {
                 }
                 String loc = buscarLocation(atual, "HEAD");
                 if (loc == null) loc = buscarLocation(atual, "GET");
-                if (loc == null || loc.isEmpty()) return atual;
-                atual = new URL(new URL(atual), loc).toString();
-                if (!isLinkCurto(Uri.parse(atual))) return atual;
+                if (loc == null || loc.isEmpty()) break;
+                String proximo = new URL(new URL(atual), loc).toString();
+                Uri uriProx = Uri.parse(proximo);
+                String pathProx = uriProx.getPath() == null ? "" : uriProx.getPath();
+                // Não aceita redirecionamento para tela de login ou raiz vazia
+                if (pathProx.startsWith("/login") || pathProx.equals("/") || pathProx.isEmpty()) {
+                    return null;
+                }
+                atual = proximo;
+                if (!isLinkCurto(uriProx)) return atual;
             }
-            return atual;
+            return isLinkCurto(Uri.parse(atual)) ? null : atual;
         } catch (Exception e) {
             return null;
         }
@@ -265,7 +284,7 @@ public class MainActivity extends Activity {
             conn.setRequestMethod(method);
             conn.setConnectTimeout(5000);
             conn.setReadTimeout(5000);
-            conn.setRequestProperty("User-Agent", UA);
+            conn.setRequestProperty("User-Agent", UA_RESOLVE);
             int code = conn.getResponseCode();
             if (code >= 300 && code < 400) return conn.getHeaderField("Location");
             return null;
@@ -282,7 +301,6 @@ public class MainActivity extends Activity {
         String meuPkg = getPackageName();
         Intent base = new Intent(Intent.ACTION_VIEW, u).addCategory(Intent.CATEGORY_BROWSABLE);
 
-        // Descobre navegadores genéricos para priorizar o app oficial quando a rede está desligada no Visor.
         Set<String> navegadores = new HashSet<>();
         List<ResolveInfo> browList = pm.queryIntentActivities(
                 new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")).addCategory(Intent.CATEGORY_BROWSABLE),
@@ -407,6 +425,20 @@ public class MainActivity extends Activity {
         public void setRede(String rede, boolean ativa) {
             if (!HOSTS_POR_REDE.containsKey(rede)) return;
             prefs.edit().putBoolean("rede_" + rede, ativa).apply();
+        }
+
+        @JavascriptInterface
+        public String lerClipboard() {
+            try {
+                ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                if (cm == null || !cm.hasPrimaryClip()) return "";
+                ClipData clip = cm.getPrimaryClip();
+                if (clip == null || clip.getItemCount() == 0) return "";
+                CharSequence txt = clip.getItemAt(0).coerceToText(MainActivity.this);
+                return txt != null ? txt.toString() : "";
+            } catch (Exception e) {
+                return "";
+            }
         }
 
         @JavascriptInterface

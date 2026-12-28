@@ -1,17 +1,18 @@
-// Visor — recebe links de X, Instagram, TikTok, YouTube e Facebook e mostra mídia + texto (sem comentários).
+// Visor — recebe links de X, Threads, Instagram, TikTok, YouTube e Facebook e mostra mídia + texto (sem comentários).
 const $ = s => document.querySelector(s);
 const stage = $('#stage'), form = $('#entrada'), barra = $('#barra'), status = $('#status');
 const configEl = $('#config'), configCorpo = $('#config-corpo');
 
 const REDES_INFO = [
-  { id: 'x',      nome: 'X / Twitter',                 padrao: true },
-  { id: 'ig',     nome: 'Instagram (posts e Reels)',   padrao: true },
-  { id: 'tiktok', nome: 'TikTok',                      padrao: true },
-  { id: 'fb',     nome: 'Facebook (posts e Reels)',    padrao: true },
-  { id: 'yt',     nome: 'YouTube (vídeos e Shorts)',   padrao: false },
+  { id: 'x',       nome: 'X / Twitter',                 padrao: true },
+  { id: 'threads', nome: 'Threads',                     padrao: true },
+  { id: 'ig',      nome: 'Instagram (posts e Reels)',   padrao: true },
+  { id: 'tiktok',  nome: 'TikTok',                      padrao: true },
+  { id: 'fb',      nome: 'Facebook (posts e Reels)',    padrao: true },
+  { id: 'yt',      nome: 'YouTube (vídeos e Shorts)',   padrao: false },
 ];
 
-const HOSTS_SUPORTADOS = /(^|\.)(x|twitter|fxtwitter|fixupx|vxtwitter|fixvx|instagram|youtube|youtube-nocookie|tiktok|facebook|fb)\.com$|^youtu\.be$|^fb\.watch$/i;
+const HOSTS_SUPORTADOS = /(^|\.)(x|twitter|fxtwitter|fixupx|vxtwitter|fixvx|instagram|youtube|youtube-nocookie|tiktok|facebook|fb)\.(com)$|(^|\.)threads\.(com|net)$|^youtu\.be$|^fb\.watch$/i;
 
 // Pega o primeiro link de uma rede suportada em qualquer texto (WhatsApp às vezes manda texto + link)
 function extrairLink(texto) {
@@ -27,6 +28,15 @@ function extrairLink(texto) {
   return null;
 }
 
+function limparUrlFacebook(u) {
+  const limpa = new URL(`https://www.facebook.com${u.pathname}`);
+  ['v', 'story_fbid', 'id', 'fbid', 'set'].forEach(k => {
+    const val = u.searchParams.get(k);
+    if (val) limpa.searchParams.set(k, val);
+  });
+  return limpa.toString();
+}
+
 function identificar(url) {
   let u; try { u = new URL(url); } catch { return null; }
   const host = u.hostname.replace(/^(www|m|mobile|web)\./, '').toLowerCase();
@@ -37,6 +47,25 @@ function identificar(url) {
   if (/^(x|twitter|fxtwitter|fixupx|vxtwitter|fixvx)\.com$/.test(host) &&
       (m = path.match(/\/status(?:es)?\/(\d+)/))) {
     return { rede: 'x', id: m[1], original: `https://x.com/i/status/${m[1]}` };
+  }
+
+  // Threads (threads.com e legado threads.net)
+  if (host === 'threads.com' || host === 'threads.net') {
+    if (/^\/share\/[\w-]+/.test(path)) {
+      return { rede: 'threads', curto: true, original: url };
+    }
+    if ((m = path.match(/^\/@([^/]+)\/post\/([\w-]+)/))) {
+      return {
+        rede: 'threads', user: m[1], id: m[2],
+        original: `https://www.threads.com/@${m[1]}/post/${m[2]}`,
+      };
+    }
+    if ((m = path.match(/^\/t\/([\w-]+)/))) {
+      return {
+        rede: 'threads', id: m[1],
+        original: `https://www.threads.com/t/${m[1]}`,
+      };
+    }
   }
 
   // Instagram (posts, Reels, TV e links de compartilhamento)
@@ -69,7 +98,7 @@ function identificar(url) {
     }
   }
 
-  // TikTok (links completos e encurtados vm/vt/t)
+  // TikTok (links completos, /v/<id>.html, /@/video/<id> e encurtados vm/vt/t)
   if (host === 'vm.tiktok.com' || host === 'vt.tiktok.com') {
     return { rede: 'tiktok', curto: true, original: url };
   }
@@ -77,8 +106,8 @@ function identificar(url) {
     if (/^\/t\/[\w-]+/.test(path)) {
       return { rede: 'tiktok', curto: true, original: url };
     }
-    if ((m = path.match(/\/(?:@[^/]+\/)?(video|photo)\/(\d+)/))) {
-      return { rede: 'tiktok', tipo: m[1], id: m[2], original: url };
+    if ((m = path.match(/\/(?:@[^/]*\/)?(video|photo|v)\/(\d+)/))) {
+      return { rede: 'tiktok', tipo: m[1] === 'photo' ? 'photo' : 'video', id: m[2], original: url };
     }
   }
 
@@ -90,18 +119,18 @@ function identificar(url) {
     if (/^\/share\//.test(path)) {
       return { rede: 'fb', curto: true, original: url };
     }
+    const cleanUrl = limparUrlFacebook(u);
     if (/^\/reel\/\d+/.test(path) ||
-        (path === '/watch' && u.searchParams.get('v')) ||
-        (path === '/watch/' && u.searchParams.get('v')) ||
+        /^\/watch\/?$/.test(path) && u.searchParams.get('v') ||
         /\/videos\/\d+/.test(path) ||
         (path === '/video.php' && u.searchParams.get('v'))) {
-      return { rede: 'fb', tipo: 'video', original: url };
+      return { rede: 'fb', tipo: 'video', original: cleanUrl };
     }
     if (/\/posts\//.test(path) ||
         path === '/permalink.php' ||
         path === '/story.php' ||
         /^\/photo(\.php)?$/.test(path)) {
-      return { rede: 'fb', tipo: 'post', original: url };
+      return { rede: 'fb', tipo: 'post', original: cleanUrl };
     }
   }
 
@@ -166,11 +195,23 @@ function galeriaEl(midias) {
   const contador = document.createElement('span');
   contador.className = 'contador';
   contador.textContent = `1/${midias.length}`;
+
+  const pontos = document.createElement('div');
+  pontos.className = 'pontos';
+  const dotEls = midias.map((_, i) => {
+    const d = document.createElement('span');
+    if (i === 0) d.className = 'ativo';
+    pontos.append(d);
+    return d;
+  });
+
   g.addEventListener('scroll', () => {
-    const idx = Math.min(midias.length, Math.max(1, Math.round(g.scrollLeft / g.clientWidth) + 1));
-    contador.textContent = `${idx}/${midias.length}`;
+    if (!g.clientWidth) return;
+    const idx = Math.min(midias.length - 1, Math.max(0, Math.round(g.scrollLeft / g.clientWidth)));
+    contador.textContent = `${idx + 1}/${midias.length}`;
+    dotEls.forEach((d, i) => d.classList.toggle('ativo', i === idx));
   }, { passive: true });
-  wrap.append(g, contador);
+  wrap.append(g, contador, pontos);
   return wrap;
 }
 
@@ -261,12 +302,27 @@ async function abrirX(p) {
   stage.replaceChildren(post);
 }
 
+// Threads: embed oficial em modo escuro (texto + mídia + carrossel, sem comentários).
+function abrirThreads(p) {
+  const wrap = document.createElement('div');
+  wrap.className = 'threads-wrap';
+  const f = document.createElement('iframe');
+  const base = p.original.replace(/\/+$/, '');
+  f.src = `${base}/embed?theme=dark`;
+  f.referrerPolicy = 'strict-origin-when-cross-origin';
+  f.allow = 'autoplay; encrypted-media; fullscreen';
+  f.allowFullscreen = true;
+  wrap.append(f);
+  stage.replaceChildren(wrap);
+}
+
 // Instagram: embed oficial com legenda (/embed/captioned/), sem comentários e sem login.
 function abrirIG(p) {
   const wrap = document.createElement('div');
   wrap.className = 'ig-wrap';
   const f = document.createElement('iframe');
   f.src = `https://www.instagram.com/${p.tipo}/${p.id}/embed/captioned/`;
+  f.referrerPolicy = 'strict-origin-when-cross-origin';
   f.allow = 'autoplay; encrypted-media; fullscreen'; f.allowFullscreen = true;
   wrap.append(f);
   stage.replaceChildren(wrap);
@@ -279,7 +335,10 @@ function abrirYT(p) {
   const box = document.createElement('div');
   box.className = 'yt-frame-box';
   const f = document.createElement('iframe');
-  f.src = `https://www.youtube-nocookie.com/embed/${p.id}?rel=0&playsinline=1`;
+  const params = new URLSearchParams({ rel: '0', playsinline: '1' });
+  if (location.origin && location.origin.startsWith('http')) params.set('origin', location.origin);
+  f.src = `https://www.youtube-nocookie.com/embed/${p.id}?${params}`;
+  f.referrerPolicy = 'strict-origin-when-cross-origin';
   f.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen';
   f.allowFullscreen = true;
   box.append(f);
@@ -311,70 +370,118 @@ function abrirYT(p) {
     .catch(() => { /* oEmbed é só complemento */ });
 }
 
-// TikTok: player oficial v1 com legenda (sem comentários).
+// TikTok: API pública do TikWM (MP4 direto sem propaganda do app + carrossel de fotos + legenda, sem comentários).
+const TIKWM_ORIGIN = 'https://www.tikwm.com';
+function absTikwm(u) {
+  if (typeof u !== 'string' || !u) return '';
+  try {
+    const parsed = new URL(u.startsWith('/') ? TIKWM_ORIGIN + u : u);
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') ? parsed.href : '';
+  } catch { return ''; }
+}
+
 async function abrirTT(p) {
-  if (p.tipo === 'photo') {
-    const post = document.createElement('article');
-    post.className = 'post-x so-texto';
-    const r = await fetch(`https://www.tiktok.com/oembed?url=${encodeURIComponent(p.original)}`).catch(() => null);
-    const info = r && r.ok ? await r.json().catch(() => null) : null;
-    if (info?.thumbnail_url) {
-      const m = document.createElement('div');
-      m.className = 'midia-x';
-      const img = document.createElement('img');
-      img.src = info.thumbnail_url; img.referrerPolicy = 'no-referrer';
-      m.append(img);
-      post.append(m);
-      post.classList.remove('so-texto');
+  let dados = null;
+  try {
+    const resp = await fetch(`${TIKWM_ORIGIN}/api/`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ url: p.original, hd: '1' }).toString(),
+    });
+    if (resp.ok) {
+      const json = await resp.json();
+      if (json && json.code === 0 && json.data) dados = json.data;
     }
-    const box = document.createElement('div');
-    box.className = 'texto-post';
-    if (info?.author_name) {
-      const a = document.createElement('p'); a.className = 'autor';
-      const s = document.createElement('strong'); s.textContent = info.author_name;
-      a.append(s); box.append(a);
+  } catch { /* tenta fallback abaixo */ }
+
+  if (dados) {
+    const midias = [];
+    if (Array.isArray(dados.images) && dados.images.length) {
+      dados.images.forEach(img => {
+        const u = absTikwm(img);
+        if (u) midias.push({ type: 'photo', url: u });
+      });
+    } else {
+      const vid = absTikwm(dados.play) || absTikwm(dados.hdplay) || absTikwm(dados.wmplay);
+      if (vid) midias.push({ type: 'video', url: vid, thumbnail_url: absTikwm(dados.cover || dados.origin_cover) });
     }
-    if (info?.title) {
-      const c = document.createElement('p'); c.className = 'corpo'; c.textContent = info.title;
-      box.append(c);
+
+    if (midias.length || dados.title) {
+      const post = document.createElement('article');
+      post.className = 'post-x';
+      if (!midias.length) post.classList.add('so-texto');
+      if (midias.length) post.append(galeriaEl(midias));
+
+      if (Array.isArray(dados.images) && dados.images.length) {
+        const audioUrl = absTikwm(dados.music);
+        if (audioUrl) {
+          const audio = document.createElement('audio');
+          audio.className = 'audio-tt';
+          audio.src = audioUrl;
+          audio.controls = true;
+          post.append(audio);
+        }
+      }
+
+      const info = {
+        author: {
+          name: dados.author?.nickname || '',
+          screen_name: dados.author?.unique_id || '',
+        },
+        text: dados.title || '',
+      };
+      if (info.text || info.author.name || info.author.screen_name) {
+        post.append(blocoTexto(info));
+      }
+      stage.replaceChildren(post);
+      return;
     }
-    const nota = document.createElement('p');
-    nota.className = 'nota-embed';
-    nota.textContent = 'Carrossel de fotos do TikTok — toque em "Abrir original" para ver todos os slides.';
-    box.append(nota);
-    post.append(box);
-    stage.replaceChildren(post);
+  }
+
+  // Fallback se TikWM estiver indisponível e tivermos o ID numérico
+  if (p.id) {
+    const wrap = document.createElement('div');
+    wrap.className = 'tt-wrap';
+    const f = document.createElement('iframe');
+    f.src = `https://www.tiktok.com/embed/v2/${p.id}`;
+    f.referrerPolicy = 'strict-origin-when-cross-origin';
+    f.allow = 'autoplay; encrypted-media; fullscreen';
+    f.allowFullscreen = true;
+    wrap.append(f);
+    stage.replaceChildren(wrap);
     return;
   }
 
-  const wrap = document.createElement('div');
-  wrap.className = 'tt-wrap';
-  const f = document.createElement('iframe');
-  f.src = `https://www.tiktok.com/player/v1/${p.id}?description=1&music_info=1&rel=0`;
-  f.allow = 'autoplay; encrypted-media; fullscreen';
-  f.allowFullscreen = true;
-  wrap.append(f);
-  stage.replaceChildren(wrap);
+  throw new Error('Não deu para carregar esse vídeo do TikTok. Toque em "Abrir original".');
 }
 
-// Facebook: plugin oficial com texto (sem comentários); funciona para posts/vídeos/Reels públicos.
+// Facebook: plugin oficial com texto (sem comentários); exige URL canônica www.facebook.com e Referer válido.
 function abrirFB(p) {
   const wrap = document.createElement('div');
   wrap.className = 'fb-wrap';
   const endpoint = p.tipo === 'video' ? 'video.php' : 'post.php';
+  const w = Math.min(500, Math.max(320, Math.floor(window.innerWidth || 380)));
+  const qs = new URLSearchParams({
+    href: p.original,
+    show_text: 'true',
+    width: String(w),
+  });
   const f = document.createElement('iframe');
-  f.src = `https://www.facebook.com/plugins/${endpoint}?href=${encodeURIComponent(p.original)}&show_text=true&width=500`;
-  f.allow = 'autoplay; clipboard-write; encrypted-media; picture-in-picture; fullscreen';
+  f.src = `https://www.facebook.com/plugins/${endpoint}?${qs}`;
+  f.width = String(w);
+  f.referrerPolicy = 'strict-origin-when-cross-origin';
+  f.allow = 'autoplay; clipboard-write; encrypted-media; picture-in-picture; web-share; fullscreen';
   f.allowFullscreen = true;
   const nota = document.createElement('p');
   nota.className = 'nota-embed';
-  nota.textContent = 'Apenas posts públicos carregam aqui.';
+  nota.textContent = 'Apenas posts públicos com incorporação liberada carregam aqui.';
   wrap.append(f, nota);
   stage.replaceChildren(wrap);
 }
 
 const RENDERERS = {
   x: abrirX,
+  threads: abrirThreads,
   ig: abrirIG,
   yt: abrirYT,
   tiktok: abrirTT,
@@ -385,13 +492,15 @@ async function abrir(url) {
   let p = identificar(url);
   if (!p) {
     form.hidden = false;
-    return aviso('Link não reconhecido. Use X, Instagram, TikTok, YouTube ou Facebook.');
+    return aviso('Link não reconhecido. Use X, Threads, Instagram, TikTok, YouTube ou Facebook.');
   }
   form.hidden = true; barra.hidden = false; $('#original').href = p.original;
   stage.innerHTML = '';
   history.replaceState(null, '', `?u=${encodeURIComponent(url)}`);
 
-  if (p.curto) {
+  // Para links curtos: TikTok é resolvido direto pelo TikWM (funciona no celular e no navegador);
+  // demais redes (ig/share, fb.watch, fb/share, threads/share) resolvem no app Android.
+  if (p.curto && p.rede !== 'tiktok') {
     aviso('Abrindo link…');
     const finalUrl = await resolverCurto(url);
     if (!finalUrl) {
@@ -503,13 +612,25 @@ form.addEventListener('submit', e => {
   e.preventDefault();
   abrir(extrairLink($('#link').value) || $('#link').value.trim());
 });
+
 $('#colar').addEventListener('click', async () => {
   try {
-    const t = await navigator.clipboard.readText();
+    let t = '';
+    if (window.VisorApp && typeof window.VisorApp.lerClipboard === 'function') {
+      t = window.VisorApp.lerClipboard() || '';
+    } else if (navigator.clipboard && navigator.clipboard.readText) {
+      t = await navigator.clipboard.readText();
+    } else {
+      throw new Error('no-clipboard');
+    }
+    if (!t.trim()) return aviso('Área de transferência vazia.');
     const l = extrairLink(t);
-    if (l) abrir(l); else $('#link').value = t;
-  } catch { aviso('Sem permissão para colar. Cole manualmente.'); }
+    if (l) abrir(l); else { $('#link').value = t.trim(); aviso(''); }
+  } catch {
+    aviso('Sem permissão para colar. Cole manualmente.');
+  }
 });
+
 $('#voltar').addEventListener('click', mostrarEntrada);
 $('#abrir-config').addEventListener('click', abrirConfig);
 $('#btn-config').addEventListener('click', abrirConfig);
