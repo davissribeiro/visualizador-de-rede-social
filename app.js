@@ -1,4 +1,4 @@
-// Visor v0.1 — recebe um link do Instagram ou X e mostra só a mídia.
+// Visor — recebe um link do Instagram ou X e mostra mídia + texto do post (sem comentários).
 const $ = s => document.querySelector(s);
 const stage = $('#stage'), form = $('#entrada'), barra = $('#barra'), status = $('#status');
 
@@ -17,9 +17,12 @@ function identificar(url) {
       (m = u.pathname.match(/\/status(?:es)?\/(\d+)/)))
     return { rede: 'x', id: m[1], original: `https://x.com/i/status/${m[1]}` };
   if (/instagram\.com$/.test(host) &&
-      (m = u.pathname.match(/\/(p|reel|reels|tv)\/([\w-]+)/)))
-    return { rede: 'ig', id: m[2], tipo: m[1] === 'p' ? 'p' : 'reel',
-             original: `https://www.instagram.com/${m[1] === 'p' ? 'p' : 'reel'}/${m[2]}/` };
+      (m = u.pathname.match(/\/(p|reel|reels|tv)\/([\w-]+)/))) {
+    if (m[2] === 'audio') return null; // página de áudio, não é post
+    const tipo = m[1] === 'p' ? 'p' : 'reel';
+    return { rede: 'ig', id: m[2], tipo,
+             original: `https://www.instagram.com/${tipo}/${m[2]}/` };
+  }
   return null;
 }
 
@@ -43,26 +46,130 @@ function midiaEl(item) {
   i.src = item.url; i.referrerPolicy = 'no-referrer'; return i;
 }
 
+function galeriaEl(midias) {
+  const wrap = document.createElement('div');
+  wrap.className = 'midia-x';
+  if (midias.length === 1) {
+    wrap.append(midiaEl(midias[0]));
+    return wrap;
+  }
+  const g = document.createElement('div');
+  g.className = 'galeria';
+  midias.forEach(m => {
+    const c = document.createElement('div');
+    c.append(midiaEl(m));
+    g.append(c);
+  });
+  const contador = document.createElement('span');
+  contador.className = 'contador';
+  contador.textContent = `1/${midias.length}`;
+  g.addEventListener('scroll', () => {
+    const idx = Math.min(midias.length, Math.max(1, Math.round(g.scrollLeft / g.clientWidth) + 1));
+    contador.textContent = `${idx}/${midias.length}`;
+  }, { passive: true });
+  wrap.append(g, contador);
+  return wrap;
+}
+
+function textoComLinks(texto) {
+  const frag = document.createDocumentFragment();
+  const re = /(https?:\/\/[^\s<>"']+)/g;
+  let pos = 0, m;
+  while ((m = re.exec(texto)) !== null) {
+    if (m.index > pos) frag.append(texto.slice(pos, m.index));
+    // Mantém pontuação final fora do link
+    let url = m[0], sufixo = '';
+    const p = url.match(/[.,;:)!?\]]+$/);
+    if (p) { sufixo = p[0]; url = url.slice(0, -sufixo.length); }
+    const a = document.createElement('a');
+    a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+    a.textContent = url;
+    frag.append(a);
+    if (sufixo) frag.append(sufixo);
+    pos = m.index + m[0].length;
+  }
+  if (pos < texto.length) frag.append(texto.slice(pos));
+  return frag;
+}
+
+function blocoTexto(tweet) {
+  const box = document.createElement('div');
+  box.className = 'texto-post';
+  if (tweet?.author?.name || tweet?.author?.screen_name) {
+    const autor = document.createElement('p');
+    autor.className = 'autor';
+    if (tweet.author.name) {
+      const nome = document.createElement('strong');
+      nome.textContent = tweet.author.name;
+      autor.append(nome);
+    }
+    if (tweet.author.screen_name) {
+      const handle = document.createElement('span');
+      handle.textContent = `@${tweet.author.screen_name}`;
+      autor.append(handle);
+    }
+    box.append(autor);
+  }
+  const texto = (tweet?.text || '').trim();
+  if (texto) {
+    const corpo = document.createElement('p');
+    corpo.className = 'corpo';
+    corpo.append(textoComLinks(texto));
+    box.append(corpo);
+  }
+  return box;
+}
+
 // X: API pública do FxTwitter (projeto FxEmbed). Troque API_X se hospedar a sua própria instância.
 const API_X = 'https://api.fxtwitter.com';
 async function abrirX(p) {
   const r = await fetch(`${API_X}/i/status/${p.id}`);
-  if (!r.ok) throw new Error('Post não encontrado ou privado.');
+  if (r.status === 401) throw new Error('Post privado.');
+  if (r.status === 404) throw new Error('Post não encontrado.');
+  if (!r.ok) throw new Error('Não deu para carregar o post.');
   const { tweet } = await r.json();
   const midias = tweet?.media?.all || [];
-  if (!midias.length) throw new Error('Esse post não tem foto nem vídeo.');
-  if (midias.length === 1) return stage.replaceChildren(midiaEl(midias[0]));
-  const g = document.createElement('div'); g.className = 'galeria';
-  midias.forEach(m => { const c = document.createElement('div'); c.append(midiaEl(m)); g.append(c); });
-  stage.replaceChildren(g);
+  const texto = (tweet?.text || '').trim();
+  const citado = tweet?.quote;
+  const midiasCitadas = citado?.media?.all || [];
+  const textoCitado = (citado?.text || '').trim();
+
+  if (!midias.length && !texto && !textoCitado && !midiasCitadas.length)
+    throw new Error('Esse post está vazio.');
+
+  const post = document.createElement('article');
+  post.className = 'post-x';
+  if (!midias.length && !midiasCitadas.length) post.classList.add('so-texto');
+
+  if (midias.length) {
+    post.append(galeriaEl(midias));
+  }
+
+  if (texto || tweet?.author?.name || tweet?.author?.screen_name) {
+    post.append(blocoTexto(tweet));
+  }
+
+  if (citado && (textoCitado || midiasCitadas.length)) {
+    const qBox = document.createElement('div');
+    qBox.className = 'citado';
+    qBox.append(blocoTexto(citado));
+    if (midiasCitadas.length) qBox.append(galeriaEl(midiasCitadas));
+    const alvo = post.querySelector('.texto-post') || post;
+    alvo.append(qBox);
+  }
+
+  stage.replaceChildren(post);
 }
 
-// Instagram: player de incorporação oficial (toca vídeo de post público sem login).
+// Instagram: embed oficial com legenda (/embed/captioned/), sem comentários e sem login.
 function abrirIG(p) {
+  const wrap = document.createElement('div');
+  wrap.className = 'ig-wrap';
   const f = document.createElement('iframe');
-  f.src = `https://www.instagram.com/${p.tipo}/${p.id}/embed/`;
+  f.src = `https://www.instagram.com/${p.tipo}/${p.id}/embed/captioned/`;
   f.allow = 'autoplay; encrypted-media; fullscreen'; f.allowFullscreen = true;
-  stage.replaceChildren(f);
+  wrap.append(f);
+  stage.replaceChildren(wrap);
 }
 
 async function abrir(url) {
