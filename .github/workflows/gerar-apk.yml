@@ -21,23 +21,72 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Compilar
+      - name: Validar e preparar keystore de assinatura
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KEYSTORE_PATH: ${{ runner.temp }}/visor-release.jks
+        run: |
+          missing=""
+          [ -n "$ANDROID_KEYSTORE_BASE64" ] || missing="$missing ANDROID_KEYSTORE_BASE64"
+          [ -n "$ANDROID_KEYSTORE_PASSWORD" ] || missing="$missing ANDROID_KEYSTORE_PASSWORD"
+          [ -n "$ANDROID_KEY_ALIAS" ] || missing="$missing ANDROID_KEY_ALIAS"
+          [ -n "$ANDROID_KEY_PASSWORD" ] || missing="$missing ANDROID_KEY_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "Erro: secrets obrigatórios ausentes:$missing" >&2
+            exit 1
+          fi
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_PATH"
+          chmod 600 "$KEYSTORE_PATH"
+          if [ ! -s "$KEYSTORE_PATH" ]; then
+            echo "Erro: keystore decodificada está vazia." >&2
+            exit 1
+          fi
+      - name: Compilar release assinado
         working-directory: android
-        run: gradle assembleDebug --no-daemon
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/visor-release.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: gradle assembleRelease --no-daemon
+      - name: Verificar assinatura do APK
+        run: |
+          APK_PATH="android/app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$APK_PATH" ]; then
+            echo "Erro: APK release assinado não encontrado em $APK_PATH" >&2
+            exit 1
+          fi
+          cp "$APK_PATH" Visor.apk
+          CERT_INFO="$(keytool -printcert -jarfile Visor.apk)"
+          if ! printf '%s\n' "$CERT_INFO" | grep -qE "Owner:|SHA256:"; then
+            echo "Erro: não foi possível extrair Owner/SHA256 de Visor.apk" >&2
+            printf '%s\n' "$CERT_INFO" >&2
+            exit 1
+          fi
+          printf '%s\n' "$CERT_INFO" | grep -E "Owner:|SHA256:"
       - name: Publicar em Releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          VER=$(sed -n "s/.*versionName '\([^']*\)'.*/\1/p" android/app/build.gradle)
+          VER=$(sed -nE "s/.*versionName[[:space:]]+['\"]([^'\"]+)['\"].*/\1/p" android/app/build.gradle | head -n 1)
           if [ -z "$VER" ]; then
             echo "versionName não encontrado em android/app/build.gradle" >&2
             exit 1
           fi
-          cp android/app/build/outputs/apk/debug/app-debug.apk Visor.apk
+          if ! printf '%s' "$VER" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "versionName '$VER' não está em formato semver limpo (X.Y.Z)" >&2
+            exit 1
+          fi
           if gh release view "$VER" >/dev/null 2>&1; then
             gh release upload "$VER" Visor.apk --clobber
           else
             gh release create "$VER" Visor.apk \
               --title "Visor $VER" \
-              --notes "Baixe o Visor.apk no celular e instale por cima da versão anterior." --latest
+              --notes "Baixe o Visor.apk no celular. Na primeira troca de debug/anterior para assinatura fixa, desinstale o APK antigo uma única vez antes de instalar este." --latest
           fi
+      - name: Remover keystore temporária
+        if: always()
+        run: rm -f "${{ runner.temp }}/visor-release.jks"
