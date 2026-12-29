@@ -1,0 +1,14 @@
+# Pacotes e chaves Android (nunca commitar)
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# Gradle / build local
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+
+# Sistema
+.DS_Store

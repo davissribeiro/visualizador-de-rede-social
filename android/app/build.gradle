@@ -1,4 +1,13 @@
 plugins { id 'com.android.application' }
+
+def releaseStorePath = System.getenv('ANDROID_KEYSTORE_PATH')
+def releaseStorePassword = System.getenv('ANDROID_KEYSTORE_PASSWORD')
+def releaseKeyAlias = System.getenv('ANDROID_KEY_ALIAS')
+def releaseKeyPassword = System.getenv('ANDROID_KEY_PASSWORD')
+def hasReleaseSigning = [releaseStorePath, releaseStorePassword, releaseKeyAlias, releaseKeyPassword].every {
+    it != null && !it.trim().isEmpty()
+}
+
 android {
     namespace 'br.com.visor'
     compileSdk 34
@@ -6,21 +15,50 @@ android {
         applicationId 'br.com.visor'
         minSdk 24
         targetSdk 34
-        versionCode 5
-        versionName '0.5'
+        versionCode 6
+        versionName '0.6.0'
     }
-    // Chave fixa: permite instalar versões novas por cima, sem desinstalar.
     signingConfigs {
-        debug {
-            storeFile file('visor.keystore')
-            storePassword 'visor123'
-            keyAlias 'visor'
-            keyPassword 'visor123'
+        release {
+            if (hasReleaseSigning) {
+                storeFile file(releaseStorePath)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+                enableV1Signing true
+                enableV2Signing true
+            }
         }
     }
-    buildTypes { debug { signingConfig signingConfigs.debug } }
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+gradle.taskGraph.whenReady { taskGraph ->
+    def buildingRelease = taskGraph.allTasks.any {
+        it.project == project && it.name ==~ /(?i)(assemble|bundle|package|validateSigning)Release$/
+    }
+    if (buildingRelease) {
+        def missing = []
+        if (!releaseStorePath?.trim()) missing << 'ANDROID_KEYSTORE_PATH'
+        if (!releaseStorePassword?.trim()) missing << 'ANDROID_KEYSTORE_PASSWORD'
+        if (!releaseKeyAlias?.trim()) missing << 'ANDROID_KEY_ALIAS'
+        if (!releaseKeyPassword?.trim()) missing << 'ANDROID_KEY_PASSWORD'
+        if (!missing.isEmpty()) {
+            throw new GradleException("Variáveis de assinatura release ausentes: ${missing.join(', ')}")
+        }
+        if (!file(releaseStorePath).exists()) {
+            throw new GradleException('Keystore não encontrada no caminho definido em ANDROID_KEYSTORE_PATH')
+        }
     }
 }
